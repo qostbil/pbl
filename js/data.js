@@ -6,7 +6,7 @@
 
   function seed() {
     return {
-      version: 1,
+      version: 2,
       clubs: [
         { id: 'o', name: 'Информатика олимпиадасы', short: 'Олимпиада', color: '#2f5bff', room: '214-кабинет',
           topics: ['Графтар', 'ДП', 'Жолдар', 'Бинарлық іздеу', 'Математика', 'Ашкөз', 'Ағаштар'] },
@@ -28,7 +28,7 @@
         { id: 'nurlan', name: 'Нұрлан ағай', clubIds: ['o'] },
       ],
       students: [
-        { id: 's1', solvedBefore: 200, name: 'Аружан Т.', cls: '8B', grade: 8 },
+        { id: 's1', github: 'aruzhan-t', solvedBefore: 200, name: 'Аружан Т.', cls: '8B', grade: 8 },
         { id: 's2', solvedBefore: 170, name: 'Әлихан Б.', cls: '8A', grade: 8 },
         { id: 's3', solvedBefore: 95, name: 'Дана С.', cls: '8B', grade: 8 },
         { id: 's4', solvedBefore: 70, name: 'Ерасыл М.', cls: '8C', grade: 8 },
@@ -39,8 +39,8 @@
         { id: 's9', name: 'Темірлан Ж.', cls: '9A', grade: 9 },
         { id: 's10', name: 'Мадина Қ.', cls: '9B', grade: 9 },
         { id: 's11', name: 'Санжар О.', cls: '10A', grade: 10 },
-        { id: 's12', name: 'Ақбота Н.', cls: '10B', grade: 10 },
-        { id: 's13', name: 'Бекзат Ү.', cls: '10A', grade: 10 },
+        { id: 's12', github: 'akbota-n', name: 'Ақбота Н.', cls: '10B', grade: 10 },
+        { id: 's13', github: 'bekzat-u', name: 'Бекзат Ү.', cls: '10A', grade: 10 },
       ],
       teams: [
         { id: 't8', clubId: 'o', name: '8-сынып командасы', memberIds: ['s1', 's2', 's3', 's4', 's5', 's6'], responsibleId: 's2' },
@@ -55,14 +55,32 @@
         { id: 'c4', clubId: 'r', title: 'FLL аймақтық кезеңі', date: iso(30), place: 'Астана', grades: [9, 10, 11], registered: ['s9', 's10', 's11'] },
         { id: 'c5', clubId: 'o', title: 'Республикалық олимпиада', date: iso(90), place: 'кейін', grades: [9, 10, 11], registered: [] },
       ],
+      // VibeCoders тапсырмалары GitHub Issues-тен келеді (source: 'github'), сайт оларды тек көрсетеді.
       tasks: [
         { id: 'a1', clubId: 'v', teamId: 'k24', title: 'Асхана мәзірінің сайты', due: iso(1), kind: 'team', max: 20,
-          subs: { s12: { status: 'submitted', note: 'menu.zip, GitHub сілтемесі' } } },
+          source: 'github', repo: 'vibecoders-demo/menu-site', issue: 7, assignees: ['s12', 's13', 's1', 's3'],
+          subs: { s12: { status: 'submitted', pr: 3, approvals: [], at: iso(-2) } } },
         { id: 'a2', clubId: 'o', teamId: 't8', title: 'Графтар бойынша 5 есеп', due: iso(4), kind: 'personal', max: 5,
-          subs: { s1: { status: 'submitted' }, s2: { status: 'checked', score: 5 }, s3: { status: 'submitted' }, s6: { status: 'submitted' } } },
+          subs: { s1: { status: 'submitted', at: iso(-1) }, s2: { status: 'checked', score: 5 }, s3: { status: 'submitted', at: iso(-3) }, s6: { status: 'submitted', at: iso(0) } } },
         { id: 'a3', clubId: 'v', teamId: 'k24', title: 'Мектеп сайтының басты беті', due: iso(-3), kind: 'personal', max: 20,
-          subs: { s1: { status: 'checked', score: 11, comment: 'Мәзір телефонда сыймай тұр' }, s13: { status: 'redo', score: 11 } } },
+          source: 'github', repo: 'vibecoders-demo/school-site', issue: 12, assignees: ['s1', 's13'],
+          subs: { s1: { status: 'checked', score: 11, respScore: 12, comment: 'Мәзір телефонда сыймай тұр', pr: 5, approvals: ['s12'] }, s13: { status: 'redo', score: 11, pr: 6, approvals: [] } } },
+        { id: 'a4', clubId: 'r', teamId: 'fll', title: 'Сызық бойымен жүретін робот', due: iso(2), kind: 'personal', max: 10,
+          subs: { s10: { status: 'submitted', video: 'https://youtu.be/demo-line-1', at: iso(-4), respScore: 8 }, s4: { status: 'submitted', video: 'https://drive.google.com/demo-line-2', at: iso(-1) } } },
       ],
+      // VibeCoders деңгейлері: оқушының қазіргі деңгейі (1-ден басталады)
+      vcLevel: { s1: 2, s12: 3, s13: 1, s3: 1 },
+      // 1-деңгей жұмыстары сайт арқылы жіберіледі (GitHub 2-деңгейде үйретіледі)
+      levelWork: {
+        s13: { url: 'https://bekzat-u.github.io/lyceum', prompt: 'Лицейге арналған үш бөлімді сайт жаса: біз туралы, үйірмелер, байланыс.', status: 'submitted', at: iso(-2) },
+      },
+      // Оқушылардың алғашқы жұмыстары (1-деңгей), сайтта сілтемесімен көрінеді
+      firstWorks: [
+        { studentId: 's1', title: 'Лицей сайты', url: 'https://aruzhan-t.github.io/lyceum' },
+        { studentId: 's12', title: 'Лицей сайты', url: 'https://akbota-n.github.io/lyceum-site' },
+        { studentId: 's13', title: 'Лицей сайты (жұмыс үстінде)', url: 'https://bekzat-u.github.io/lyceum' },
+      ],
+      aiChecks: [],
       // marks: p = келді, l = кешікті, a = жоқ
       attendance: [
         { id: 'at1', teamId: 't8', date: iso(-7), by: 's2', status: 'confirmed', marks: { s1: 'p', s2: 'p', s3: 'p', s4: 'l', s5: 'a', s6: 'p' } },
@@ -91,6 +109,23 @@
     };
   }
 
+  const C5 = (t) => ({ t, max: 5 });
+  // Деңгейлер: әр деңгей түсіндіруден басталады (қысқа сабақ, мысал), сосын критерийлері бар тапсырма.
+  const VC_LEVELS = [
+    { n: 1, title: 'Лицей сайты', know: 'Сайттың бөліктері, ЖИ-мен сайт жасау', make: 'Лицей сайты, жарияланған сілтемесімен',
+      lesson: 'Сайт беттерден, бөлімдерден және мәзірден тұрады. ЖИ-ге не керегін нақты жазсаңыз, ол сайттың алғашқы нұсқасын жасап береді.',
+      example: '«Лицейге арналған үш бөлімді сайт жаса: біз туралы, үйірмелер, байланыс. Телефонда да дұрыс көрінсін.»',
+      criteria: [C5('Сайт жарияланған сілтеме арқылы ашылады'), C5('Телефонда да, компьютерде де дұрыс көрінеді'), C5('Мазмұны бар: лицей туралы, байланыс, кемінде 3 бөлім'), C5('Қолданған промпт қоса жіберілген')] },
+    { n: 2, title: 'GitHub', know: 'Репо, commit', make: 'Жобаны репоға салып, GitHub Pages-те жариялау' },
+    { n: 3, title: 'ЖИ-мен промпт жазу', know: 'Жақсы промпттың құрылымы', make: 'Промпт арқылы жасалған жұмыс' },
+    { n: 4, title: 'Деректер қоры', know: 'Кесте, жазба, сұраныс', make: 'Supabase кестесі бар жоба', note: 'орны ұсыныс' },
+    { n: 5, title: 'API', know: 'API не, кілттерді құпия сақтау', make: 'API қолданатын жоба' },
+    { n: 6, title: 'MCP', know: 'MCP не, қалай қосылады', make: 'MCP қолданатын шағын жоба' },
+    { n: 7, title: 'Рөлдер', know: 'Дизайнер, frontend, backend, тестер, жоба жетекшісі, клиент менеджері', make: 'Әр рөлді шағын тапсырмада сынап, біреуін таңдау' },
+    { n: 8, title: 'Командалық жұмыс', know: 'Pull request арқылы бірге жұмыс', make: 'Командамен ортақ жоба' },
+    { n: 9, title: 'Тапсырыс алатын команда', know: 'Нақты тапсырыспен жұмыс', make: 'Нақты тапсырыс орындайтын командаға қосылу', note: 'атауы ашық' },
+  ];
   root.PBL_SEED = seed;
-  if (typeof module !== 'undefined') module.exports = { seed };
+  root.PBL_LEVELS = VC_LEVELS;
+  if (typeof module !== 'undefined') module.exports = { seed, VC_LEVELS };
 })(typeof window !== 'undefined' ? window : globalThis);

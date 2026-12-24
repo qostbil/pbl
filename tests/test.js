@@ -44,6 +44,44 @@ assert.strictEqual(P.level(S, 's1').name, 'Облыс');
 P.setResponsible(S, 't8', 's9');
 assert.strictEqual(P.team(S, 't8').responsibleId, 's2');
 
+// GitHub issue тек тағайындалған оқушыға көрінеді
+S = seed();
+assert.ok(P.tasksFor(S, 's3').some((t) => t.id === 'a1'));
+assert.ok(!P.tasksFor(S, 's3').some((t) => t.id === 'a3'));
+assert.strictEqual(P.submitTask(S, 'a1', 's3', 'x'), false, 'GitHub тапсырмасы сайт арқылы жіберілмейді');
+
+// Тексеру кезегі: ең ескісі жоғарыда; жауапты оқушы өз жұмысын көрмейді
+const q = P.reviewQueue(S, ['o', 'r', 'v']);
+assert.deepStrictEqual(q.map((x) => x.sub.at), q.map((x) => x.sub.at).slice().sort());
+assert.ok(P.respQueue(S, 's12').every((x) => x.sid !== 's12'));
+assert.ok(!P.respQueue(S, 's12').some((x) => x.task.id === 'a1'), 'Ақбота өз PR-ын тексермейді');
+assert.ok(P.respQueue(S, 's2').some((x) => x.sid === 's1'));
+
+// Merge ережесі: автор өзі мақұлдамайды, өзі біріктірмейді; кемінде бір мақұлдау керек
+assert.strictEqual(P.approvePR(S, 'a1', 's12', 's12'), false);
+assert.strictEqual(P.mergePR(S, 'a1', 's12', 's13', false), false, 'мақұлдаусыз Merge жоқ');
+assert.strictEqual(P.approvePR(S, 'a1', 's12', 's1'), true);
+assert.strictEqual(P.mergePR(S, 'a1', 's12', 's12', false), false, 'автор өзі біріктірмейді');
+assert.strictEqual(P.mergePR(S, 'a1', 's12', 's13', false), true);
+assert.strictEqual(S.tasks.find((t) => t.id === 'a1').subs.s12.merged, true);
+
+// Екі баға және айырма белгісі
+P.respGrade(S, 'a4', 's4', 9, 'жақсы');
+P.checkTask(S, 'a4', 's4', 4, '');
+assert.ok(P.gradeGap(10, S.tasks.find((t) => t.id === 'a4').subs.s4));
+
+// GitHub логині мен 1-деңгей, ЖИ тексеруінің күнделікті шегі
+assert.strictEqual(P.linkGithub(S, 's3', 'bad name!'), false);
+assert.strictEqual(P.linkGithub(S, 's3', 'dana-s'), true);
+assert.strictEqual(P.submitLevelWork(S, 's3', 'javascript:alert(1)', 'p'), false);
+assert.strictEqual(P.submitLevelWork(S, 's3', 'https://dana-s.github.io/lyceum', 'Лицейге үш бөлімді сайт жаса'), true);
+const { VC_LEVELS } = require('../js/data.js');
+for (let i = 0; i < 3; i++) assert.ok(P.aiCheck(S, 's3', VC_LEVELS[0].criteria));
+assert.strictEqual(P.aiCheck(S, 's3', VC_LEVELS[0].criteria), null);
+assert.strictEqual(S.levelWork.s3.ai.scores.length, 4);
+P.checkTask(S, 'L1', 's3', 18, 'жарайсың');
+assert.strictEqual(P.levelOf(S, 's3'), 2);
+
 // --- беттер (DOM-сыз) ---
 function boot(user, hash) {
   const store = { 'pbl-user': user && JSON.stringify(user) };
@@ -76,6 +114,13 @@ const views = [
   [{ role: 'teacher', id: 'nurlan' }, '#club-o-comps', 'Тіркеу'],
   [{ role: 'teacher', id: 'nurlan' }, '#club-o-resp', 'Жауапты оқушы'],
   [{ role: 'teacher', id: 'bagdaulet' }, '#m', 'Назар аудару керек'],
+  [{ role: 'teacher', id: 'bagdaulet' }, '#m', 'Маған тексеруге келгендер'],
+  [{ role: 'teacher', id: 'nurlan' }, '#m', 'Маған тексеруге келгендер'],
+  [{ role: 'teacher', id: 'bagdaulet' }, '#club-v-levels', 'Алғашқы жұмыстар'],
+  [{ role: 'resp', id: 's2' }, '#r-review', 'Тексеруге келгендер'],
+  [{ role: 'student', id: 's3' }, '#s', 'GitHub-ты байланыстыр'],
+  [{ role: 'student', id: 's1' }, '#s', 'Деңгейлер жолы'],
+  [{ role: 'student', id: 's13' }, '#s', 'ЖИ-мен тексеру'],
   [{ role: 'teacher', id: 'bagdaulet' }, '#club-r', 'Робототехника'],
   [{ role: 'teacher', id: 'bagdaulet' }, '#club-v', 'VibeCoders'],
 ];

@@ -70,8 +70,10 @@
     return best;
   }
 
+  // GitHub issue тек тағайындалған оқушының бетінде шығады.
   const tasksFor = (S, sid) =>
-    S.tasks.filter((t) => team(S, t.teamId)?.memberIds.includes(sid)).sort((a, b) => a.due.localeCompare(b.due));
+    S.tasks.filter((t) => (t.source === 'github' ? t.assignees.includes(sid) : team(S, t.teamId)?.memberIds.includes(sid)))
+      .sort((a, b) => a.due.localeCompare(b.due));
 
   // Командалық тапсырманы бір мүше жіберсе, бүкіл командаға есептеледі.
   function subOf(S, task, sid) {
@@ -91,13 +93,88 @@
 
   function missing(S, task) {
     const t = team(S, task.teamId);
+    if (task.source === 'github' && task.kind !== 'team') return task.assignees.filter((id) => !task.subs[id]);
     if (task.kind === 'team') return Object.keys(task.subs).length ? [] : t.memberIds.slice();
     return t.memberIds.filter((id) => !task.subs[id]);
   }
 
-  const reviewQueue = (S, clubIds) =>
-    S.tasks.filter((t) => clubIds.includes(t.clubId)).flatMap((t) =>
+  // 1-деңгей жұмысы сайт арқылы келеді, сондықтан кезекте бөлек жол болып тұрады.
+  const LEVEL_TASK = { id: 'L1', clubId: 'v', title: '1-деңгей: Лицей сайты', max: 20, level: 1 };
+  // «Маған тексеруге келгендер»: ең ескісі жоғарыда.
+  function reviewQueue(S, clubIds) {
+    const items = S.tasks.filter((t) => clubIds.includes(t.clubId)).flatMap((t) =>
       Object.entries(t.subs).filter(([, s]) => s.status === 'submitted').map(([sid, s]) => ({ task: t, sid, sub: s })));
+    if (clubIds.includes('v'))
+      for (const [sid, w] of Object.entries(S.levelWork || {})) if (w.status === 'submitted') items.push({ task: LEVEL_TASK, sid, sub: w });
+    return items.sort((a, b) => (a.sub.at || '').localeCompare(b.sub.at || ''));
+  }
+  // Жауапты оқушы өз командасының жұмысын тексереді, бірақ өз жұмысын емес.
+  const respQueue = (S, sid) => {
+    const teams = responsibleTeams(S, sid);
+    return reviewQueue(S, [...new Set(teams.map((t) => t.clubId))])
+      .filter((x) => x.sid !== sid && teams.some((t) => t.memberIds.includes(x.sid) && (x.task.level || t.id === x.task.teamId)));
+  };
+  const subFor = (S, taskId, sid) => (taskId === 'L1' ? S.levelWork[sid] : S.tasks.find((t) => t.id === taskId).subs[sid]);
+  const maxFor = (S, taskId) => (taskId === 'L1' ? LEVEL_TASK.max : S.tasks.find((t) => t.id === taskId).max);
+  const clamp = (v, max) => Math.max(0, Math.min(max, Number(v) || 0));
+  // Екі баға қатар тұрады; айырмасы ең көп ұпайдың 30%-ынан көп болса белгі шығады.
+  const gradeGap = (max, sub) => sub.respScore != null && sub.score != null && Math.abs(sub.respScore - sub.score) >= max * 0.3;
+
+  // PR ережесі: ешкім өз жұмысын өзі мақұлдамайды да, біріктірмейді де; кемінде бір мақұлдау керек.
+  function approvePR(S, taskId, author, by) {
+    const sub = subFor(S, taskId, author);
+    if (!sub?.pr || by === author) return false;
+    if (!sub.approvals.includes(by)) sub.approvals.push(by);
+    return true;
+  }
+  const canMerge = (sub, author, by, isTeacher) =>
+    !!sub?.pr && !sub.merged && by !== author && (isTeacher || sub.approvals.some((a) => a !== author));
+  function mergePR(S, taskId, author, by, isTeacher) {
+    const sub = subFor(S, taskId, author);
+    if (!canMerge(sub, author, by, isTeacher)) return false;
+    if (isTeacher && !sub.approvals.includes(by)) sub.approvals.push(by);
+    sub.merged = true; sub.status = 'checked';
+    return true;
+  }
+  function respGrade(S, taskId, sid, score, comment, redo) {
+    const sub = subFor(S, taskId, sid);
+    sub.respScore = clamp(score, maxFor(S, taskId)); sub.respComment = comment || '';
+    if (redo) sub.status = 'redo';
+  }
+
+  // --- VibeCoders деңгейлері ---
+  const levelOf = (S, sid) => S.vcLevel?.[sid] || 1;
+  function linkGithub(S, sid, login) {
+    if (!/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/.test(login)) return false;
+    student(S, sid).github = login; return true;
+  }
+  function submitLevelWork(S, sid, url, prompt) {
+    if (!/^https?:\/\/\S+$/.test(url)) return false;
+    S.levelWork[sid] = { url, prompt: prompt || '', status: 'submitted', at: today() };
+    return true;
+  }
+  const AI_LIMIT = 3;
+  const aiLeft = (S, sid) => AI_LIMIT - S.aiChecks.filter((c) => c.studentId === sid && c.date === today()).length;
+  // shortcut: ЖИ тексеруі үлгі ғана, нақты API жоқ; нақтысы кілттері серверде тұратын функцияға көшеді.
+  function aiCheck(S, sid, criteria) {
+    const w = S.levelWork[sid];
+    if (!w || aiLeft(S, sid) <= 0) return null;
+    S.aiChecks.push({ studentId: sid, date: today() });
+    const h = [...w.url].reduce((a, c) => a + c.charCodeAt(0), 0);
+    const res = criteria.map((c, i) => {
+      if (i === 0) return /^https:\/\//.test(w.url) ? [5, 'Сілтеме ашылады деп есептелді'] : [2, 'Сілтеме https арқылы ашылмайды'];
+      if (i === 3) return w.prompt.trim().length >= 20 ? [5, 'Промпт қоса жіберілген'] : [0, 'Промпт жоқ не тым қысқа'];
+      const v = 3 + ((h + i) % 3);
+      return [v, v === 5 ? 'Талапқа сай' : i === 1 ? 'Телефонда кей бөлімдер сыймай тұр' : 'Бөлімдердің біріне мазмұн қосу керек'];
+    });
+    w.ai = { at: today(), scores: res.map((r) => r[0]), comments: res.map((r) => r[1]) };
+    return w.ai;
+  }
+  function gradeLevelWork(S, sid, score, comment, redo) {
+    const w = S.levelWork[sid];
+    w.score = clamp(score, LEVEL_TASK.max); w.comment = comment || ''; w.status = redo ? 'redo' : 'checked';
+    if (!redo) S.vcLevel[sid] = Math.max(levelOf(S, sid), 2);
+  }
 
   const pendingAttendance = (S, clubIds) =>
     S.attendance.filter((a) => a.status === 'pending' && clubIds.includes(team(S, a.teamId).clubId));
@@ -148,14 +225,17 @@
     S.attendance = S.attendance.filter((x) => x === a || !(x.teamId === a.teamId && x.date === a.date));
     a.status = 'confirmed';
   }
-  function submitTask(S, taskId, sid, note) {
+  // Робототехникада бейне сілтемесі (YouTube/Drive) жіберіледі.
+  function submitTask(S, taskId, sid, note, video) {
     const t = S.tasks.find((x) => x.id === taskId);
-    t.subs[sid] = { status: 'submitted', note: note || '', at: today() };
+    if (t.source === 'github') return false; // VibeCoders жұмысы GitHub-та PR болып келеді
+    t.subs[sid] = { status: 'submitted', note: note || '', video: video || undefined, at: today() };
+    return true;
   }
   function checkTask(S, taskId, sid, score, comment, redo) {
+    if (taskId === 'L1') return gradeLevelWork(S, sid, score, comment, redo);
     const t = S.tasks.find((x) => x.id === taskId);
-    const s = Math.max(0, Math.min(t.max, Number(score) || 0));
-    t.subs[sid] = { ...t.subs[sid], status: redo ? 'redo' : 'checked', score: s, comment: comment || '' };
+    t.subs[sid] = { ...t.subs[sid], status: redo ? 'redo' : 'checked', score: clamp(score, t.max), comment: comment || '' };
   }
   function addSolve(S, sid, topic, site) { S.solves.push({ studentId: sid, date: today(), topic, site: site || 'Codeforces' }); }
   function toggleRegister(S, compId, sid) {
@@ -180,7 +260,8 @@
   const API = {
     today, isoLocal, daysFrom, club, team, student, teacher, teamsOf, clubIdsOf, responsibleTeams,
     competitionsFor, attendanceStats, teamAttendancePct, solvesOf, totalSolved, level, nextSession,
-    tasksFor, subOf, taskState, missing, reviewQueue, pendingAttendance, absentStreaks, alerts,
+    tasksFor, subOf, taskState, missing, reviewQueue, respQueue, subFor, gradeGap, approvePR, canMerge, mergePR, respGrade,
+    levelOf, linkGithub, submitLevelWork, aiLeft, aiCheck, gradeLevelWork, LEVEL_TASK, pendingAttendance, absentStreaks, alerts,
     submitAttendance, confirmAttendance, submitTask, checkTask, addSolve, toggleRegister,
     addTask, addCompetition, setResponsible, remind, remindersFor,
   };
