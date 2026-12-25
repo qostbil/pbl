@@ -135,4 +135,76 @@ assert.strictEqual(ctx.location.hash, '#s');
 const t1 = boot({ role: 'teacher', id: 'nurlan' }, '#club-r');
 assert.ok(t1.html.includes('Бұл үйірме сізге қатысты емес'));
 
-console.log('Барлық тексеріс өтті:', views.length, 'бет');
+// --- база режимі: Supabase жолдарынан құралған күй демодағыдай беттерді береді ---
+const DBM = require('../js/db.js');
+function toRows(S) {
+  const n = (v) => v ?? null;
+  return {
+    pbl_people: [...S.teachers.map((t) => ({ id: t.id, role: 'teacher', name: t.name })),
+      ...S.students.map((s) => ({ id: s.id, role: 'student', name: s.name, cls: s.cls, grade: s.grade, github: n(s.github), solved_before: s.solvedBefore || 0, vc_level: S.vcLevel[s.id] || 1 }))],
+    pbl_clubs: S.clubs.map((c) => ({ ...c })),
+    pbl_club_teachers: S.teachers.flatMap((t) => t.clubIds.map((c) => ({ club_id: c, teacher_id: t.id }))),
+    pbl_teams: S.teams.map((t) => ({ id: t.id, club_id: t.clubId, name: t.name, responsible_id: t.responsibleId })),
+    pbl_team_members: S.teams.flatMap((t) => t.memberIds.map((m) => ({ team_id: t.id, student_id: m }))),
+    pbl_sessions: S.sessions.map((x) => ({ team_id: x.teamId, day: x.day, time: x.time })),
+    pbl_competitions: S.competitions.map((c) => ({ id: c.id, club_id: c.clubId, title: c.title, date: c.date, place: c.place, grades: c.grades })),
+    pbl_registrations: S.competitions.flatMap((c) => c.registered.map((s) => ({ competition_id: c.id, student_id: s }))),
+    pbl_tasks: S.tasks.map((t) => ({ id: t.id, club_id: t.clubId, team_id: t.teamId, title: t.title, due: t.due, kind: t.kind, max: t.max, source: n(t.source), repo: n(t.repo), issue: n(t.issue), assignees: t.assignees || [] })),
+    pbl_submissions: S.tasks.flatMap((t) => Object.entries(t.subs).map(([sid, x]) => ({ task_id: t.id, student_id: sid, status: x.status, note: n(x.note), video: n(x.video), pr: n(x.pr),
+      approvals: x.approvals || [], merged: !!x.merged, score: n(x.score), comment: n(x.comment), resp_score: n(x.respScore), resp_comment: n(x.respComment), at: n(x.at) }))),
+    pbl_level_work: Object.entries(S.levelWork).map(([sid, w]) => ({ student_id: sid, url: w.url, prompt: w.prompt, status: w.status, at: n(w.at), ai: n(w.ai), score: n(w.score), comment: n(w.comment), resp_score: null, resp_comment: null })),
+    pbl_ai_checks: S.aiChecks.map((c) => ({ student_id: c.studentId, date: c.date })),
+    pbl_attendance: S.attendance.map((a) => ({ id: a.id, team_id: a.teamId, date: a.date, by: a.by, status: a.status, marks: a.marks })),
+    pbl_solves: S.solves.map((x) => ({ student_id: x.studentId, date: x.date, topic: x.topic, site: x.site })),
+    pbl_progress: Object.entries(S.progress).flatMap(([sid, m]) => Object.entries(m).map(([topic, pct]) => ({ student_id: sid, topic, pct }))),
+    pbl_reminders: S.reminders.map((r) => ({ task_id: r.taskId, student_id: r.studentId, by: r.by, date: r.date })),
+    pbl_first_works: S.firstWorks.map((f) => ({ student_id: f.studentId, title: f.title, url: f.url })),
+  };
+}
+const rows = toRows(seed());
+assert.deepStrictEqual(DBM.roleOf(rows, 's2'), { id: 's2', role: 'resp' });
+assert.deepStrictEqual(DBM.roleOf(rows, 's1'), { id: 's1', role: 'student' });
+assert.strictEqual(DBM.roleOf(rows, 'nurlan').role, 'teacher');
+assert.strictEqual(DBM.roleOf(rows, 'жоқ'), null);
+const empty = Object.fromEntries(Object.keys(rows).map((k) => [k, []]));
+
+async function bootDb(user, hash, data = rows) {
+  const app = { innerHTML: '' }, calls = [];
+  const ctx = {
+    console, setTimeout, Date, Math, JSON, String, Number, Object, Array, Set, Promise,
+    localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
+    location: { hash, replace(h) { this.hash = h; } },
+    document: { getElementById: () => app, addEventListener() {}, title: '' },
+    addEventListener() {}, supabase: {},
+    PBL_CONFIG: { supabaseUrl: 'https://x.supabase.co', supabaseKey: 'pk', loginDomain: 'pbl.local' },
+  };
+  ctx.window = ctx;
+  vm.createContext(ctx);
+  for (const f of ['js/db.js', 'js/data.js', 'js/logic.js']) vm.runInContext(read(f), ctx, { filename: f });
+  ctx.PBL_DB = { ...ctx.PBL_DB, connect() {}, userId: async () => user?.id || null, load: async (uid) => ({ S: DBM.toState(data), me: DBM.roleOf(data, uid) }), call: async (fn, a) => calls.push([fn, a]) };
+  vm.runInContext(read('js/app.js'), ctx, { filename: 'js/app.js' });
+  const loading = app.innerHTML;
+  await new Promise((r) => setTimeout(r, 0));
+  return { html: app.innerHTML, loading, calls };
+}
+
+(async () => {
+  for (const [u, h] of views) {
+    // Базада рөлді сайт өзі анықтайды (жауапты оқушы = бір командаға жауапты), демоны да сол рөлмен ашамыз.
+    const demo = boot(u && DBM.roleOf(rows, u.id), h).html, db = await bootDb(u, h);
+    // «Оқушы қосу» тек базада болады, қалғаны бірдей болуы керек.
+    assert.strictEqual(db.html.replace(/<div class="c s12"><button class="btn" data-act="addstudent"[\s\S]*?<\/div>/, '').replace(/\s+/g, ' '), u ? demo.replace(/\s+/g, ' ') : db.html.replace(/\s+/g, ' '), `${h} (${u?.id}): база режимінде бет өзгеше`);
+  }
+  const first = await bootDb(null, '');
+  assert.ok(first.loading.includes('Жүктелуде') && first.html.includes('name="password"') && !first.html.includes('data-act="reset"'), 'базада логин мен құпиясөз формасы');
+  const none = await bootDb({ id: 'бөтен' }, '#s');
+  assert.ok(none.html.includes('Аккаунт әлі қосылмаған'));
+  // Бос жаңа база: мұғалім беті құламайды
+  const fresh = { ...empty, pbl_people: [{ id: 'T', role: 'teacher', name: 'Мұғалім' }], pbl_clubs: rows.pbl_clubs, pbl_club_teachers: [{ club_id: 'o', teacher_id: 'T' }] };
+  for (const h of ['#m', '#club-o', '#club-o-students', '#club-o-tasks', '#club-o-comps', '#club-o-resp']) {
+    const r = await bootDb({ id: 'T' }, h, fresh);
+    assert.ok(!/undefined|NaN|\[object/.test(r.html), h + ': бос базада undefined');
+  }
+  assert.ok((await bootDb({ id: 'T' }, '#club-o-students', fresh)).html.includes('Оқушы қосу'));
+  console.log('Барлық тексеріс өтті:', views.length, 'бет, демо және база режимі');
+})().catch((e) => { console.error(e); process.exit(1); });

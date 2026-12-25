@@ -8,15 +8,26 @@
     set: (k, v) => { try { localStorage.setItem(k, v); } catch (e) { mem[k] = v; } },
     del: (k) => { try { localStorage.removeItem(k); } catch (e) { delete mem[k]; } },
   };
-  let S = load();
-  let me = JSON.parse(store.get(UKEY) || 'null');
+  // Supabase бапталса, деректер базадан; әйтпесе демо (браузердің localStorage-ы).
+  const cfg = window.PBL_CONFIG || {};
+  const DB = cfg.supabaseUrl && cfg.supabaseKey && window.supabase && window.PBL_DB;
+  let S = DB ? null : load();
+  let me = DB ? null : JSON.parse(store.get(UKEY) || 'null');
+  let uid = null;
   const draft = {}; // жауапты оқушының сақталмаған белгілері, teamId → marks
 
   function load() {
     try { const s = JSON.parse(store.get(KEY)); if (s && s.version === 2) return s; } catch (e) { /* бүлінген болса, жаңадан */ }
     return window.PBL_SEED();
   }
-  const save = () => store.set(KEY, JSON.stringify(S));
+  const save = () => { if (!DB) store.set(KEY, JSON.stringify(S)); };
+  // Экранда бірден өзгереді, базаға фонда жазылады; база қабылдамаса, деректер қайта жүктеледі.
+  const sync = (fn, args) => DB && DB.call(fn, args).catch((e) => { toast('Сақталмады: ' + (e.message || 'қате')); reload(); });
+  async function reload() {
+    try { uid = await DB.userId(); ({ S, me } = uid ? await DB.load(uid) : { S: null, me: null }); }
+    catch (e) { S = null; me = null; toast('Базаға қосылмады: ' + (e.message || 'қате')); }
+    render();
+  }
 
   // ---------- көмекшілер ----------
   const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -26,8 +37,8 @@
   const rel = (iso) => { const n = P.daysFrom(iso); return n === 0 ? 'бүгін' : n === 1 ? 'ертең' : n === -1 ? 'кеше' : dmy(iso); };
   const AV = ['#2f5bff', '#ff7a1a', '#0fb5a6', '#e5484d', '#7a5af8', '#12a150', '#3b4456'];
   const av = (name, i = 0, cls = '') => `<span class="av ${cls}" style="background:${AV[i % AV.length]}" aria-hidden="true">${esc(name.split(' ').map((w) => w[0]).join('').slice(0, 2))}</span>`;
-  const avS = (sid, cls = '') => av(P.student(S, sid).name, S.students.findIndex((s) => s.id === sid), cls);
-  const nm = (sid) => esc(P.student(S, sid).name);
+  const avS = (sid, cls = '') => av(P.student(S, sid)?.name ?? '?', S.students.findIndex((s) => s.id === sid), cls);
+  const nm = (sid) => esc(P.student(S, sid)?.name ?? '—');
   const I = {
     home: '<path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/>',
     task: '<rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 8h8M8 12h8M8 16h5"/>',
@@ -66,6 +77,14 @@
     const home = () => !me ? '#login' : me.role === 'student' ? '#s' : me.role === 'resp' ? '#r' : '#m';
 
   function viewLogin() {
+    if (DB) return `<div class="login"><div class="logo"><i>PBL</i>PBL</div>
+      <h1>Үйірмелер мен жобалар бір жерде</h1>
+      <p>Мұғалім берген логин мен құпиясөзбен кіріңіз. Мұғалімдер email-мен кіреді.</p>
+      <form class="c" id="signin" style="max-width:360px;margin:0 auto;display:grid;gap:10px;text-align:left">
+        <label>Логин<input name="login" required autocomplete="username" autocapitalize="none" spellcheck="false"></label>
+        <label>Құпиясөз<input name="password" type="password" required autocomplete="current-password"></label>
+        <button class="btn">Кіру</button></form>
+      <p class="k">Құпиясөзді ұмытсаңыз, мұғаліміңізге айтыңыз.</p></div>`;
     return `<div class="login"><div class="logo"><i>PBL</i>PBL</div>
       <h1>Үйірмелер мен жобалар бір жерде</h1>
       <p>Project Based Learning [жобаға негізделген оқыту]. Олимпиада, робототехника және VibeCoders. Бұл демо нұсқа: аккаунтты таңдап кіріңіз. Барлық аттар мен сандар үлгі ғана.</p>
@@ -323,7 +342,7 @@
          <div class="c s8"><h4>Жарыстарға тіркеу <a href="#club-${cid}-comps">Барлығы</a></h4>${compTable(cid)}</div>
          <div class="c s4"><h4>Жауапты оқушылар <a href="#club-${cid}-resp">Басқару</a></h4>${teams.map((t) => `<div class="li">${avS(t.responsibleId)}<div class="t">${nm(t.responsibleId)}<small>${esc(t.name)}</small></div></div>`).join('')}</div>`;
     } else if (tab === 'students') {
-      body = `<div class="c s12"><div class="tw"><table class="tbl"><thead><tr><th>Оқушы</th><th>Сынып</th><th>Команда</th>${cid === 'o' ? '<th>Деңгей</th><th>Есеп</th>' : ''}<th>Қатысу</th></tr></thead><tbody>${studs.map((s) => {
+      body = (DB ? `<div class="c s12"><button class="btn" data-act="addstudent" data-club="${cid}">${ic('plus')}Оқушы қосу</button> <span class="k">Логин мен құпиясөзді сайт жасайды, оқушыға сіз бересіз.</span></div>` : '') + `<div class="c s12"><div class="tw"><table class="tbl"><thead><tr><th>Оқушы</th><th>Сынып</th><th>Команда</th>${cid === 'o' ? '<th>Деңгей</th><th>Есеп</th>' : ''}<th>Қатысу</th></tr></thead><tbody>${studs.map((s) => {
         const st = P.student(S, s), at = P.attendanceStats(S, s), lv = P.level(S, s);
         return `<tr><td style="display:flex;gap:8px;align-items:center">${avS(s, 's')}${nm(s)}</td><td>${esc(st.cls)}</td><td>${teams.filter((t) => t.memberIds.includes(s)).map((t) => esc(t.name)).join(', ')}</td>${cid === 'o' ? `<td>${lv.name}</td><td>${lv.solved}</td>` : ''}<td>${at.pct ?? '—'}${at.pct != null ? '%' : ''}</td></tr>`;
       }).join('')}</tbody></table></div></div>`;
@@ -371,6 +390,8 @@
   function render() {
     const app = document.getElementById('app');
     const parts = location.hash.replace(/^#/, '').split('-').filter((x) => x && x !== 'login');
+    if (DB && S === undefined) { app.innerHTML = '<div class="login"><p>Жүктелуде…</p></div>'; return; }
+    if (DB && uid && !me) { app.innerHTML = `<div class="login"><h1>Аккаунт әлі қосылмаған</h1><p>Мұғаліміңіз сізді үйірмеге қосқаннан кейін кіре аласыз.</p><button class="btn g" data-act="logout">Шығу</button></div>`; return; }
     if (!me) { app.innerHTML = viewLogin(); document.title = 'PBL · Кіру'; return; }
     if (!parts.length) { location.replace(home()); return; }
     const [a, b, c] = parts;
@@ -394,50 +415,63 @@
   const marksForm = (teamId, marks) => P.team(S, teamId).memberIds.map((m) => `<label>${nm(m)}<select name="${m}">${[['p', 'Келді'], ['l', 'Кешікті'], ['a', 'Жоқ']].map(([k, t]) => `<option value="${k}" ${marks[m] === k ? 'selected' : ''}>${t}</option>`).join('')}</select></label>`).join('');
   const in2w = () => P.isoLocal(new Date(Date.now() + 7 * 864e5));
 
+  const gradeArgs = (t, el, f) => ({ p_task: t.id, p_student: el.dataset.m, p_score: Number(f.get('score')) || 0, p_comment: f.get('comment').trim(), p_redo: !!f.get('redo') });
+  const prArgs = (el) => ({ p_task: el.dataset.t, p_author: el.dataset.m });
+
   const ACTS = {
+    signin: async () => { const f = new FormData(document.getElementById('signin'));
+      try { await DB.signIn(f.get('login'), f.get('password')); location.hash = ''; await reload(); } catch (e) { toast('Логин не құпиясөз қате'); } },
     login: (el) => { const acc = ACCOUNTS[el.dataset.i]; me = { role: acc.role, id: acc.id }; store.set(UKEY, JSON.stringify(me)); location.hash = home(); render(); },
-    logout: () => { me = null; store.del(UKEY); location.hash = '#login'; render(); },
+    logout: async () => { if (DB) { await DB.signOut(); uid = null; } me = null; store.del(UKEY); location.hash = '#login'; render(); },
     reset: () => { S = window.PBL_SEED(); save(); toast('Демо деректер басынан басталды'); render(); },
-    reg: (el) => { P.toggleRegister(S, el.dataset.c, me.id); save(); render(); },
+    reg: (el) => { P.toggleRegister(S, el.dataset.c, me.id); sync('toggle_registration', { p_comp: el.dataset.c }); save(); render(); },
     solve: () => ask('Шығарған есепті қосу', `<label>Тақырып<select name="topic">${P.club(S, 'o').topics.map((t) => `<option>${esc(t)}</option>`).join('')}</select></label><label>Сайт<select name="site"><option>Codeforces</option><option>eolymp</option><option>acmp</option><option>Басқа</option></select></label>`, 'Қосу',
-      (f) => { P.addSolve(S, me.id, f.get('topic'), f.get('site')); toast('Есеп қосылды'); }),
+      (f) => { P.addSolve(S, me.id, f.get('topic'), f.get('site')); sync('add_solve', { p_topic: f.get('topic'), p_site: f.get('site') }); toast('Есеп қосылды'); }),
     send: (el) => { const t = S.tasks.find((x) => x.id === el.dataset.t);
       const vid = t.clubId === 'r';
       ask(`«${esc(t.title)}» жіберу`, vid ? '<label>Бейне сілтемесі (YouTube не Google Drive)<input name="video" type="url" required placeholder="https://..."></label><label>Түсініктеме<textarea name="note" rows="2"></textarea></label>' : '<label>Сілтеме не қысқа түсініктеме<textarea name="note" rows="3" placeholder="Шешім сілтемесі не қысқа түсініктеме"></textarea></label>', 'Жіберу',
-        (f) => { P.submitTask(S, t.id, me.id, f.get('note').trim(), vid ? f.get('video').trim() : undefined); toast('Жұмыс мұғалімге жіберілді'); }); },
+        (f) => { const note = f.get('note').trim(), video = vid ? f.get('video').trim() : null;
+          P.submitTask(S, t.id, me.id, note, video || undefined); sync('submit_task', { p_task: t.id, p_note: note, p_video: video }); toast('Жұмыс мұғалімге жіберілді'); }); },
     mark: (el) => { const t = respTeam(me.id); draft[t.id][el.dataset.m] = el.dataset.v; render(); },
-    sendatt: (el) => { P.submitAttendance(S, el.dataset.team, draft[el.dataset.team], me.id); save(); toast('Мұғалімге растауға жіберілді'); render(); },
-    remind: (el) => { P.remind(S, el.dataset.t, el.dataset.m, me.id); save(); toast(`${P.student(S, el.dataset.m).name} оқушыға еске салынды`); render(); },
-    confatt: (el) => { P.confirmAttendance(S, el.dataset.a); save(); toast('Қатысу расталды'); render(); },
+    sendatt: (el) => { const a = P.submitAttendance(S, el.dataset.team, draft[el.dataset.team], me.id); sync('submit_attendance', { p_id: a.id, p_team: a.teamId, p_marks: a.marks }); save(); toast('Мұғалімге растауға жіберілді'); render(); },
+    remind: (el) => { P.remind(S, el.dataset.t, el.dataset.m, me.id); sync('remind', { p_task: el.dataset.t, p_student: el.dataset.m }); save(); toast(`${P.student(S, el.dataset.m).name} оқушыға еске салынды`); render(); },
+    confatt: (el) => { P.confirmAttendance(S, el.dataset.a); sync('confirm_attendance', { p_id: el.dataset.a, p_marks: null }); save(); toast('Қатысу расталды'); render(); },
     editatt: (el) => { const a = S.attendance.find((x) => x.id === el.dataset.a);
-      ask('Қатысуды өзгертіп растау', marksForm(a.teamId, a.marks), 'Растау', (f) => { P.confirmAttendance(S, a.id, Object.fromEntries(f)); toast('Қатысу расталды'); }); },
+      ask('Қатысуды өзгертіп растау', marksForm(a.teamId, a.marks), 'Растау', (f) => { const marks = Object.fromEntries(f); P.confirmAttendance(S, a.id, marks); sync('confirm_attendance', { p_id: a.id, p_marks: marks }); toast('Қатысу расталды'); }); },
     check: (el) => { const t = el.dataset.t === 'L1' ? P.LEVEL_TASK : S.tasks.find((x) => x.id === el.dataset.t), sub = P.subFor(S, t.id, el.dataset.m);
       const info = [sub.note && `Оқушы жазғаны: ${esc(sub.note)}`, sub.video && `Бейне: ${extLink(sub.video)}`, sub.url && `Сайт: ${extLink(sub.url)}`, sub.prompt && `Промпт: ${esc(sub.prompt)}`,
         sub.ai && `ЖИ (үлгі): ${sub.ai.scores.join(' + ')} = ${sub.ai.scores.reduce((a, b) => a + b, 0)} / 20`,
         sub.respScore != null && `Жауапты оқушы бағасы: ${sub.respScore} / ${t.max}${sub.respComment ? ' · ' + esc(sub.respComment) : ''}`].filter(Boolean);
       ask(`${nm(el.dataset.m)} · ${esc(t.title)}`, `${info.map((x) => `<p class="k" style="margin:0">${x}</p>`).join('')}<p class="k" style="margin:0">Журналға сіздің бағаңыз барады.</p><label>Ұпай (ең көбі ${t.max})<input name="score" type="number" min="0" max="${t.max}" required></label><label>Пікір<textarea name="comment" rows="3"></textarea></label><label style="display:flex;gap:8px;align-items:center;color:var(--ink)"><input type="checkbox" name="redo" style="min-height:auto">Қайта жасауға қайтару</label>`, 'Сақтау',
-        (f) => { P.checkTask(S, t.id, el.dataset.m, f.get('score'), f.get('comment').trim(), f.get('redo')); toast(P.gradeGap(t.max, P.subFor(S, t.id, el.dataset.m)) ? 'Тексерілді. Екі баға қатты өзгеше, белгі қойылды.' : 'Тексерілді'); }); },
+        (f) => { P.checkTask(S, t.id, el.dataset.m, f.get('score'), f.get('comment').trim(), f.get('redo')); sync('check_task', gradeArgs(t, el, f)); toast(P.gradeGap(t.max, P.subFor(S, t.id, el.dataset.m)) ? 'Тексерілді. Екі баға қатты өзгеше, белгі қойылды.' : 'Тексерілді'); }); },
     rgrade: (el) => { const t = el.dataset.t === 'L1' ? P.LEVEL_TASK : S.tasks.find((x) => x.id === el.dataset.t), sub = P.subFor(S, t.id, el.dataset.m);
       ask(`${nm(el.dataset.m)} · ${esc(t.title)}`, `${sub.video ? `<p class="k" style="margin:0">Бейне: ${extLink(sub.video)}</p>` : ''}${sub.url ? `<p class="k" style="margin:0">Сайт: ${extLink(sub.url)}</p>` : ''}<label>Ұпай (ең көбі ${t.max})<input name="score" type="number" min="0" max="${t.max}" required></label><label>Пікір<textarea name="comment" rows="3"></textarea></label><label style="display:flex;gap:8px;align-items:center;color:var(--ink)"><input type="checkbox" name="redo" style="min-height:auto">Түзетуге қайтару</label><p class="k" style="margin:0">Бағаңыз мұғалімнің бағасымен қатар тұрады.</p>`, 'Сақтау',
-        (f) => { P.respGrade(S, t.id, el.dataset.m, f.get('score'), f.get('comment').trim(), f.get('redo')); toast('Бағаңыз сақталды'); }); },
-    approve: (el) => { toast(P.approvePR(S, el.dataset.t, el.dataset.m, me.id) ? 'Мақұлдадыңыз. Демо: нақтысы GitHub-та жасалады.' : 'Өз жұмысыңызды мақұлдай алмайсыз'); save(); render(); },
-    merge: (el) => { toast(P.mergePR(S, el.dataset.t, el.dataset.m, me.id, me.role === 'teacher') ? 'Біріктірілді деп белгіленді. Демо: нақты Merge GitHub-та.' : 'Merge үшін автордан басқа біреудің мақұлдауы керек'); save(); render(); },
-    redopr: (el) => { P.subFor(S, el.dataset.t, el.dataset.m).status = 'redo'; save(); toast('Түзетуге қайтарылды'); render(); },
+        (f) => { P.respGrade(S, t.id, el.dataset.m, f.get('score'), f.get('comment').trim(), f.get('redo')); sync('resp_grade', gradeArgs(t, el, f)); toast('Бағаңыз сақталды'); }); },
+    approve: (el) => { const ok = P.approvePR(S, el.dataset.t, el.dataset.m, me.id); if (ok) sync('approve_pr', prArgs(el)); toast(ok ? 'Мақұлдадыңыз. Демо: нақтысы GitHub-та жасалады.' : 'Өз жұмысыңызды мақұлдай алмайсыз'); save(); render(); },
+    merge: (el) => { const ok = P.mergePR(S, el.dataset.t, el.dataset.m, me.id, me.role === 'teacher'); if (ok) sync('merge_pr', prArgs(el)); toast(ok ? 'Біріктірілді деп белгіленді. Демо: нақты Merge GitHub-та.' : 'Merge үшін автордан басқа біреудің мақұлдауы керек'); save(); render(); },
+    redopr: (el) => { P.subFor(S, el.dataset.t, el.dataset.m).status = 'redo'; sync('return_pr', prArgs(el)); save(); toast('Түзетуге қайтарылды'); render(); },
     ghlink: () => ask('GitHub-ты байланыстыру', '<label>GitHub логиніңіз<input name="gh" required maxlength="39" autocomplete="username" placeholder="мысалы, aruzhan-t"></label><p class="k" style="margin:0">Демо: нақты нұсқада GitHub арқылы кіресіз.</p>', 'Байланыстыру',
-      (f) => toast(P.linkGithub(S, me.id, f.get('gh').trim()) ? 'GitHub байланысты' : 'Логин дұрыс емес: тек әріп, сан және сызықша')),
+      (f) => toast(P.linkGithub(S, me.id, f.get('gh').trim()) && (sync('link_github', { p_login: f.get('gh').trim() }), true) ? 'GitHub байланысты' : 'Логин дұрыс емес: тек әріп, сан және сызықша')),
     lvlsend: () => ask('1-деңгей жұмысын жіберу', '<label>Сайттың жарияланған сілтемесі<input name="url" type="url" required placeholder="https://..."></label><label>Қолданған промптыңыз<textarea name="prompt" rows="4" required></textarea></label>', 'Жіберу',
-      (f) => toast(P.submitLevelWork(S, me.id, f.get('url').trim(), f.get('prompt').trim()) ? 'Жіберілді. Енді ЖИ-мен тексеріп көре аласыз.' : 'Сілтеме https:// деп басталуы керек')),
-    aicheck: () => { const r = P.aiCheck(S, me.id, window.PBL_LEVELS[0].criteria); save(); toast(r ? 'ЖИ тексерді (үлгі нәтиже)' : 'Бүгінгі тексеру шегі бітті'); render(); },
+      (f) => toast(P.submitLevelWork(S, me.id, f.get('url').trim(), f.get('prompt').trim()) && (sync('submit_level_work', { p_url: f.get('url').trim(), p_prompt: f.get('prompt').trim() }), true) ? 'Жіберілді. Енді ЖИ-мен тексеріп көре аласыз.' : 'Сілтеме https:// деп басталуы керек')),
+    aicheck: () => { const r = P.aiCheck(S, me.id, window.PBL_LEVELS[0].criteria); if (r) sync('save_ai_check', { p_ai: r }); save(); toast(r ? 'ЖИ тексерді (үлгі нәтиже)' : 'Бүгінгі тексеру шегі бітті'); render(); },
     addtask: (el) => { const cid = el.dataset.club;
       ask('Тапсырма беру', `<label>Атауы<input name="title" required maxlength="120"></label><label>Команда<select name="team">${clubTeams(cid).map((t) => `<option value="${t.id}">${esc(t.name)}</option>`).join('')}</select></label><label>Түрі<select name="kind"><option value="personal">Жеке</option><option value="team">Командалық</option></select></label><label>Мерзімі<input name="due" type="date" required value="${in2w()}"></label><label>Ең көп ұпай<input name="max" type="number" min="1" value="10" required></label>`, 'Беру',
-        (f) => { P.addTask(S, { clubId: cid, teamId: f.get('team'), title: f.get('title').trim(), due: f.get('due'), kind: f.get('kind'), max: f.get('max') }); toast('Тапсырма берілді'); }); },
+        (f) => { const t = P.addTask(S, { clubId: cid, teamId: f.get('team'), title: f.get('title').trim(), due: f.get('due'), kind: f.get('kind'), max: f.get('max') });
+          sync('add_task', { p_id: t.id, p_club: cid, p_team: t.teamId, p_title: t.title, p_due: t.due, p_kind: t.kind, p_max: t.max }); toast('Тапсырма берілді'); }); },
     addcomp: (el) => { const cid = el.dataset.club;
       ask('Жарыс қосу', `<label>Атауы<input name="title" required maxlength="120"></label><label>Күні<input name="date" type="date" required value="${in2w()}"></label><label>Орны<input name="place" placeholder="Онлайн, Қостанай…"></label><fieldset style="border:0;padding:0;margin:0"><legend class="k">Сыныптар</legend>${[7, 8, 9, 10, 11].map((g) => `<label style="display:inline-flex;gap:4px;align-items:center;margin-right:10px;color:var(--ink)"><input type="checkbox" name="g" value="${g}" checked style="min-height:auto">${g}</label>`).join('')}</fieldset>`, 'Қосу',
-        (f) => { P.addCompetition(S, { clubId: cid, title: f.get('title').trim(), date: f.get('date'), place: f.get('place').trim(), grades: f.getAll('g').map(Number) }); toast('Жарыс қосылды. Оған сәйкес оқушылар көреді.'); }); },
+        (f) => { const c = P.addCompetition(S, { clubId: cid, title: f.get('title').trim(), date: f.get('date'), place: f.get('place').trim(), grades: f.getAll('g').map(Number) });
+          sync('add_competition', { p_id: c.id, p_club: cid, p_title: c.title, p_date: c.date, p_place: c.place, p_grades: c.grades }); toast('Жарыс қосылды. Оған сәйкес оқушылар көреді.'); }); },
+    addstudent: (el) => { const cid = el.dataset.club;
+      ask('Оқушы қосу', `<label>Аты-жөні<input name="name" required maxlength="80"></label><label>Сынып<input name="cls" required maxlength="4" placeholder="8B"></label><label>Команда<select name="team">${clubTeams(cid).map((t) => `<option value="${t.id}">${esc(t.name)}</option>`).join('')}</select></label><label>Логин (кіші латын әріптері)<input name="login" required pattern="[a-z0-9][a-z0-9._\-]{2,30}" autocapitalize="none" spellcheck="false" placeholder="aruzhan.t"></label>`, 'Қосу',
+        (f) => DB.createStudent({ name: f.get('name').trim(), cls: f.get('cls').trim(), team: f.get('team'), login: f.get('login').trim().toLowerCase() })
+          .then((x) => { ask('Оқушының кіру деректері', `<p>Логин: <b>${esc(x.login)}</b></p><p>Құпиясөз: <b>${esc(x.password)}</b></p><p class="k" style="margin:0">Құпиясөз тек қазір көрінеді, оқушыға беріңіз.</p>`, 'Түсіндім', () => {}); reload(); })
+          .catch((e) => toast(e.message || 'Қосылмады'))); },
     regmany: (el) => { const c = S.competitions.find((x) => x.id === el.dataset.c);
       const elig = clubStudents(c.clubId).filter((s) => c.grades.includes(P.student(S, s).grade));
       ask(`${esc(c.title)}: тіркеу`, elig.map((s) => `<label style="display:flex;gap:8px;align-items:center;color:var(--ink)"><input type="checkbox" name="s" value="${s}" ${c.registered.includes(s) ? 'checked' : ''} style="min-height:auto">${nm(s)} · ${esc(P.student(S, s).cls)}</label>`).join('') || empty('Бұл сыныптарда үйірме оқушысы жоқ'), 'Сақтау',
-        (f) => { c.registered = f.getAll('s'); toast('Тіркеу сақталды'); }); },
+        (f) => { c.registered = f.getAll('s'); sync('set_registrations', { p_comp: c.id, p_students: c.registered }); toast('Тіркеу сақталды'); }); },
   };
   document.addEventListener('click', (e) => {
     const el = e.target.closest('[data-act]');
@@ -446,8 +480,9 @@
   document.addEventListener('change', (e) => {
     const el = e.target;
     if (el.dataset.act === 'pickteam') { draft._team = el.value; render(); }
-    if (el.dataset.act === 'setresp') { P.setResponsible(S, el.dataset.team, el.value); save(); toast('Жауапты оқушы ауыстырылды'); render(); }
+    if (el.dataset.act === 'setresp') { P.setResponsible(S, el.dataset.team, el.value); sync('set_responsible', { p_team: el.dataset.team, p_student: el.value }); save(); toast('Жауапты оқушы ауыстырылды'); render(); }
   });
+  document.addEventListener('submit', (e) => { if (e.target.id === 'signin') { e.preventDefault(); ACTS.signin(); } });
   window.addEventListener('hashchange', render);
-  render();
+  if (DB) { DB.connect(cfg); S = undefined; render(); reload(); } else render();
 })();
